@@ -163,6 +163,73 @@ hf_parse_split <- function(split, dataset, config, token = NULL) {
 }
 
 
+#' Convert Dataset Server Rows to a Tibble
+#'
+#' Internal helper converting the `rows` payload from the Hugging Face datasets
+#' server into a tibble.
+#'
+#' Row fields are not always scalars: many datasets contain variable-length
+#' fields (for example `reference_files` on `openai/gdpval`). Converting such a
+#' row directly with [tibble::as_tibble()] recycles the row to the length of its
+#' longest field, silently multiplying rows. This helper detects fields that are
+#' ever non-scalar and represents them as list-columns, so one source row always
+#' yields exactly one output row.
+#'
+#' @param rows A list of row payloads, each a named list of field values.
+#'
+#' @returns A tibble with one row per element of `rows`.
+#' @keywords internal
+hf_rows_to_tibble <- function(rows) {
+  if (length(rows) == 0) {
+    return(tibble::tibble())
+  }
+
+  field_names <- unique(unlist(lapply(rows, names)))
+  if (is.null(field_names)) {
+    return(tibble::tibble())
+  }
+
+  # A field needs a list-column if any row holds a value that is not a
+  # length-one atomic scalar. A null is treated as missing rather than as a
+  # variable-length value, so it does not by itself force a list-column.
+  needs_list <- vapply(field_names, function(nm) {
+    any(vapply(rows, function(row) {
+      if (!nm %in% names(row)) {
+        return(FALSE)
+      }
+      value <- row[[nm]]
+      if (is.null(value)) {
+        return(FALSE)
+      }
+      is.list(value) || length(value) != 1L
+    }, logical(1)))
+  }, logical(1))
+
+  columns <- lapply(field_names, function(nm) {
+    values <- lapply(rows, function(row) {
+      if (nm %in% names(row)) row[[nm]] else NULL
+    })
+
+    if (needs_list[[nm]]) {
+      # One cell per row. An absent or null field becomes an empty list rather
+      # than NA so the column stays a well-formed list-column.
+      lapply(values, function(value) {
+        if (is.null(value)) list() else value
+      })
+    } else {
+      # Scalar column: every value is a length-one atomic or absent.
+      unlist(
+        lapply(values, function(value) if (is.null(value)) NA else value),
+        use.names = FALSE
+      )
+    }
+  })
+
+  names(columns) <- field_names
+  tibble::as_tibble(columns)
+}
+
+
 #' Resolve a Short Dataset Name to Full ID
 #'
 #' Uses the Hub API to find the full org/name ID for a dataset.
@@ -174,7 +241,9 @@ hf_parse_split <- function(split, dataset, config, token = NULL) {
 #' @keywords internal
 hf_resolve_dataset <- function(dataset, token = NULL) {
   req <- httr2::request("https://huggingface.co/api/datasets") |>
-    httr2::req_url_query(search = dataset, limit = 5)
+    httr2::req_url_query(search = dataset, limit = 5) |>
+    httr2::req_retry(max_tries = 3, is_transient = hf_is_transient) |>
+    httr2::req_timeout(20)
 
   if (!is.null(token)) {
     req <- httr2::req_auth_bearer_token(req, token)
@@ -247,10 +316,15 @@ hf_load_dataset <- function(dataset,
   token <- hf_get_token(token, required = FALSE)
 
   # Resolve short dataset names (e.g., "imdb" -> "stanfordnlp/imdb")
+  unresolved_short_name <- FALSE
   if (!grepl("/", dataset)) {
     resolved <- hf_resolve_dataset(dataset, token)
     if (!is.null(resolved)) {
       dataset <- resolved
+    } else {
+      # Remember that the short name could not be expanded, so a later failure
+      # can say so instead of blaming the dataset.
+      unresolved_short_name <- TRUE
     }
   }
 
@@ -303,8 +377,23 @@ hf_load_dataset <- function(dataset,
           error = function(e) list(error = "Unknown error")
         )
         error_msg <- body$error %||% "Unknown error"
-        
-        if (grepl("not found", error_msg, ignore.case = TRUE)) {
+
+        renamed <- grepl("renamed", error_msg, ignore.case = TRUE)
+
+        if (unresolved_short_name && (renamed || grepl("not found", error_msg, ignore.case = TRUE))) {
+          paste0(
+            "Could not expand the short dataset name '", dataset, "' to its full ",
+            "'owner/name' form, because the Hub lookup did not succeed. Pass the ",
+            "full dataset ID (for example \"stanfordnlp/imdb\" rather than ",
+            "\"imdb\"), or retry. Original API message: ", error_msg
+          )
+        } else if (renamed) {
+          paste0(
+            "Dataset '", dataset, "' has been renamed on the Hub. Use its current ",
+            "'owner/name' ID; hf_search_datasets(\"", sub("^.*/", "", dataset),
+            "\") will show it. Original API message: ", error_msg
+          )
+        } else if (grepl("not found", error_msg, ignore.case = TRUE)) {
           paste0("Dataset '", dataset, "' or split '", split, "' not found")
         } else {
           paste0("API error: ", error_msg)
@@ -339,17 +428,12 @@ hf_load_dataset <- function(dataset,
   }
   
   # Convert to tibble
-  df <- purrr::map_dfr(all_rows, function(row) {
-    # Convert each row to a tibble
-    tibble::as_tibble(lapply(row, function(x) {
-      if (is.null(x)) NA else x
-    }))
-  })
-  
+  df <- hf_rows_to_tibble(all_rows)
+
   # Add metadata columns
   df$.dataset <- dataset
   df$.split <- split
-  
+
   df
 }
 
