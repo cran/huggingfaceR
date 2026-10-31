@@ -1,7 +1,7 @@
 Package: huggingfaceR
 Type: Package
 Title: Access 'Hugging Face' Models and Datasets
-Version: 2.3.0
+Version: 2.4.0
 Authors@R: c(
   person("Alex", "Farach", email = "alexfarach@gmail.com", role = c("aut", "cre", "cph")),
   person("Sam", "Terfa", email = "samterfa@gmail.com", role = c("aut", "cph")),
@@ -26,15 +26,15 @@ URL: https://farach.github.io/huggingfaceR/,
 BugReports: https://github.com/farach/huggingfaceR/issues
 Encoding: UTF-8
 LazyData: true
-Imports: cli, dplyr, glue, httr2 (>= 1.0.0), jsonlite, magrittr, purrr,
-        rlang, stringr, tibble, tidyr, utils
-Suggests: arrow, generics, knitr, lsa, recipes, reticulate (>= 1.41.0),
-        rmarkdown, testthat (>= 3.0.0), tidymodels, tidytext, uwot,
-        withr
+Imports: cli (>= 3.0.0), dplyr (>= 1.0.0), glue, httr2 (>= 1.1.1),
+        jsonlite, magrittr, purrr, rlang, stringr, tibble, tidyr, utils
+Suggests: arrow, generics, knitr, lsa, RcppSimdJson, recipes (>=
+        1.0.4), reticulate (>= 1.41.0), rmarkdown, testthat (>= 3.1.7),
+        tidymodels, tidytext, uwot, withr
 Config/testthat/edition: 3
 Depends: R (>= 4.1.0)
 Config/roxygen2/version: 8.1.0
 NeedsCompilation: no
-Packaged: 2026-09-18 13:21:46 UTC; runner
+Packaged: 2026-10-31 12:00:52 UTC; runner
 Repository: CRAN
-Date/Publication: 2026-09-18 18:00:09 UTC
+Date/Publication: 2026-10-31 12:40:02 UTC
